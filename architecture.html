@@ -1,0 +1,521 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>ShopFront on EKS - Architecture & Interview Cheat Sheet</title>
+<style>
+  @page { size: A4 landscape; margin: 10mm; }
+  * { box-sizing: border-box; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1b2430; font-size: 10px; line-height: 1.3; margin: 0; }
+  .page { height: 188mm; overflow: hidden; }
+  .dense { font-size: 8.8px; line-height: 1.25; }
+  .dense td, .dense th { padding: 2px 4px; }
+  .dense code, .dense pre { font-size: 8.6px; }
+  .dense h2 { font-size: 13px; padding: 3px 8px; margin-bottom: 4px; }
+  .dense h3 { margin: 5px 0 2px; }
+  h1 { font-size: 22px; margin: 0 0 4px; color: #232f3e; }
+  h2 { font-size: 15px; margin: 0 0 6px; color: #fff; background: #232f3e; padding: 5px 10px; border-radius: 4px; }
+  h3 { font-size: 12px; margin: 8px 0 3px; color: #b45f00; }
+  .page { page-break-after: always; }
+  .page:last-child { page-break-after: auto; }
+  .sub { color: #555; margin-bottom: 6px; }
+  .cols { display: flex; gap: 10px; }
+  .cols > div { flex: 1; }
+  table { border-collapse: collapse; width: 100%; margin: 3px 0 6px; }
+  th, td { border: 1px solid #c9d1d9; padding: 3px 5px; text-align: left; vertical-align: top; }
+  th { background: #eef2f6; }
+  code, pre { font-family: Consolas, monospace; font-size: 10px; background: #f3f5f7; }
+  code { padding: 0 2px; }
+  pre { padding: 5px 7px; border-radius: 3px; margin: 3px 0 6px; white-space: pre-wrap; }
+  ul { margin: 2px 0 5px 16px; padding: 0; }
+  li { margin-bottom: 1.5px; }
+  .box { border: 1px solid #c9d1d9; border-radius: 5px; padding: 6px 8px; margin-bottom: 7px; background: #fbfcfd; }
+  .warn { background: #fff6e5; border-color: #f0c36d; }
+  .ok { background: #eaf7ee; border-color: #8fd19e; }
+  svg { width: 100%; height: auto; display: block; }
+  svg text { font-family: "Segoe UI", Arial, sans-serif; }
+</style>
+</head>
+<body>
+
+<!-- ============================ PAGE 1 : TITLE + OVERVIEW ============================ -->
+<div class="page">
+  <h1>ShopFront - 3-Tier Microservices on AWS EKS</h1>
+  <div class="sub">Architecture, end-to-end flow and SRE interview cheat sheet &nbsp;|&nbsp; Stack: Docker, Kubernetes (kind &amp; EKS), Kustomize, Terraform, Jenkins, IRSA/OIDC, S3, KMS, ECR, HPA, Cluster Autoscaler</div>
+
+  <h2>1. Full architecture (AWS target; same manifests run locally on kind)</h2>
+  <svg viewBox="0 0 1100 560" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <marker id="a" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#334"/></marker>
+      <marker id="g" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#2e8b57"/></marker>
+      <marker id="o" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#d9822b"/></marker>
+    </defs>
+    <!-- users -->
+    <rect x="10" y="230" width="80" height="50" rx="8" fill="#eef2f6" stroke="#667"/>
+    <text x="50" y="252" text-anchor="middle" font-size="12" font-weight="700">Users</text>
+    <text x="50" y="268" text-anchor="middle" font-size="10">Browser</text>
+    <!-- region -->
+    <rect x="110" y="10" width="740" height="540" rx="10" fill="none" stroke="#ff9900" stroke-width="2" stroke-dasharray="6 4"/>
+    <text x="122" y="28" font-size="12" font-weight="700" fill="#b45f00">AWS Region ap-south-1</text>
+    <!-- VPC -->
+    <rect x="125" y="40" width="570" height="500" rx="8" fill="#f6faff" stroke="#4a78c2" stroke-width="1.5"/>
+    <text x="135" y="57" font-size="11" font-weight="700" fill="#2c5aa0">VPC 10.0.0.0/16 (flow logs on)</text>
+    <!-- public subnet -->
+    <rect x="140" y="65" width="540" height="62" rx="6" fill="#eaf7ee" stroke="#5aa874"/>
+    <text x="150" y="80" font-size="10" fill="#2e6b45" font-weight="700">Public subnets x3 (one per AZ)</text>
+    <rect x="260" y="85" width="190" height="34" rx="5" fill="#fff" stroke="#2e8b57"/>
+    <text x="355" y="106" text-anchor="middle" font-size="11" font-weight="700">ALB (AWS LB Controller)</text>
+    <rect x="480" y="85" width="190" height="34" rx="5" fill="#fff" stroke="#2e8b57"/>
+    <text x="575" y="106" text-anchor="middle" font-size="11">NAT Gateway per AZ</text>
+    <!-- private subnet / EKS -->
+    <rect x="140" y="137" width="540" height="395" rx="6" fill="#fff" stroke="#8a95a6"/>
+    <text x="670" y="152" text-anchor="end" font-size="10" fill="#444" font-weight="700">Private subnets x3 - EKS nodes (3-9 x t3.medium, IMDSv2)</text>
+    <!-- namespace -->
+    <rect x="152" y="160" width="516" height="260" rx="6" fill="#f3f8ff" stroke="#3b6fb6" stroke-dasharray="4 3"/>
+    <text x="660" y="175" text-anchor="end" font-size="10" font-weight="700" fill="#2c5aa0">Namespace shopfront (PSA restricted, quota, default-deny NetPol)</text>
+    <!-- frontend -->
+    <rect x="165" y="185" width="150" height="100" rx="6" fill="#fff" stroke="#3b6fb6" stroke-width="1.5"/>
+    <text x="240" y="201" text-anchor="middle" font-size="11" font-weight="700">frontend (nginx)</text>
+    <text x="240" y="216" text-anchor="middle" font-size="9">Deployment 2-6 pods, HPA cpu 70%</text>
+    <text x="240" y="229" text-anchor="middle" font-size="9">PDB min 1, :8080, non-root</text>
+    <rect x="178" y="240" width="40" height="34" rx="4" fill="#dbeafe" stroke="#3b6fb6"/><text x="198" y="261" text-anchor="middle" font-size="9">pod</text>
+    <rect x="224" y="240" width="40" height="34" rx="4" fill="#dbeafe" stroke="#3b6fb6"/><text x="244" y="261" text-anchor="middle" font-size="9">pod</text>
+    <rect x="270" y="240" width="38" height="34" rx="4" fill="#eef" stroke="#3b6fb6" stroke-dasharray="3 2"/><text x="289" y="261" text-anchor="middle" font-size="9">+HPA</text>
+    <!-- backend -->
+    <rect x="345" y="185" width="165" height="100" rx="6" fill="#fff" stroke="#3b6fb6" stroke-width="1.5"/>
+    <text x="427" y="201" text-anchor="middle" font-size="11" font-weight="700">backend (Node/Express)</text>
+    <text x="427" y="216" text-anchor="middle" font-size="9">Deployment 2-8, HPA cpu60/mem80</text>
+    <text x="427" y="229" text-anchor="middle" font-size="9">startup/readiness/liveness probes</text>
+    <rect x="357" y="240" width="40" height="34" rx="4" fill="#dbeafe" stroke="#3b6fb6"/><text x="377" y="261" text-anchor="middle" font-size="9">pod</text>
+    <rect x="403" y="240" width="40" height="34" rx="4" fill="#dbeafe" stroke="#3b6fb6"/><text x="423" y="261" text-anchor="middle" font-size="9">pod</text>
+    <rect x="449" y="240" width="52" height="34" rx="4" fill="#fde9d0" stroke="#d9822b"/><text x="475" y="255" text-anchor="middle" font-size="8">SA: backend</text><text x="475" y="266" text-anchor="middle" font-size="8">IRSA token</text>
+    <!-- postgres -->
+    <rect x="540" y="185" width="115" height="100" rx="6" fill="#fff" stroke="#3b6fb6" stroke-width="1.5"/>
+    <text x="597" y="201" text-anchor="middle" font-size="11" font-weight="700">postgres</text>
+    <text x="597" y="216" text-anchor="middle" font-size="9">StatefulSet x1</text>
+    <rect x="560" y="226" width="75" height="22" rx="4" fill="#dbeafe" stroke="#3b6fb6"/><text x="597" y="241" text-anchor="middle" font-size="9">postgres-0</text>
+    <rect x="560" y="254" width="75" height="22" rx="4" fill="#e8e0f7" stroke="#7a5cc2"/><text x="597" y="269" text-anchor="middle" font-size="9">PVC 5Gi gp3</text>
+    <!-- RBAC / addons -->
+    <rect x="165" y="300" width="490" height="108" rx="6" fill="#fffdf5" stroke="#d6b656"/>
+    <text x="175" y="315" font-size="10" font-weight="700" fill="#8a6d00">Cluster controls inside the namespace</text>
+    <text x="175" y="331" font-size="9">- RBAC: Role deployer (CI), app-viewer (devs, no secrets/exec), backend SA has no K8s API rights</text>
+    <text x="175" y="345" font-size="9">- NetworkPolicy: ingress -> frontend -> backend -> postgres ; backend -> :443 (S3/STS) ; DNS egress only otherwise</text>
+    <text x="175" y="359" font-size="9">- Secret db-credentials created by External Secrets from Secrets Manager (not in Git)</text>
+    <text x="175" y="373" font-size="9">- Pod hardening: runAsNonRoot, readOnlyRootFilesystem, drop ALL caps, seccomp RuntimeDefault</text>
+    <text x="175" y="387" font-size="9">- topologySpreadConstraints (node + zone), maxUnavailable 0 rolling updates, preStop sleep 5</text>
+    <text x="175" y="401" font-size="9">- ConfigMap backend-config (DB host, bucket, region)</text>
+    <!-- kube-system -->
+    <rect x="152" y="430" width="516" height="92" rx="6" fill="#f7f3ff" stroke="#7a5cc2" stroke-dasharray="4 3"/>
+    <text x="162" y="445" font-size="10" font-weight="700" fill="#5a3fa0">kube-system / platform add-ons (each with its own IRSA role)</text>
+    <rect x="165" y="453" width="115" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="222" y="471" text-anchor="middle" font-size="9">metrics-server (HPA)</text>
+    <rect x="288" y="453" width="130" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="353" y="471" text-anchor="middle" font-size="9">Cluster Autoscaler</text>
+    <rect x="426" y="453" width="120" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="486" y="471" text-anchor="middle" font-size="9">AWS LB Controller</text>
+    <rect x="554" y="453" width="104" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="606" y="471" text-anchor="middle" font-size="9">External Secrets</text>
+    <rect x="165" y="487" width="115" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="222" y="505" text-anchor="middle" font-size="9">VPC CNI + NetPol</text>
+    <rect x="288" y="487" width="130" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="353" y="505" text-anchor="middle" font-size="9">EBS CSI (gp3, encrypted)</text>
+    <rect x="426" y="487" width="232" height="28" rx="4" fill="#fff" stroke="#7a5cc2"/><text x="542" y="505" text-anchor="middle" font-size="9">CoreDNS / kube-proxy / Prometheus scrape</text>
+
+    <!-- AWS managed services right -->
+    <rect x="715" y="40" width="125" height="500" rx="8" fill="#fff8ee" stroke="#ff9900"/>
+    <text x="777" y="57" text-anchor="middle" font-size="11" font-weight="700" fill="#b45f00">AWS managed</text>
+    <rect x="725" y="68" width="105" height="48" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="88" text-anchor="middle" font-size="10" font-weight="700">S3 receipts</text><text x="777" y="102" text-anchor="middle" font-size="8">SSE-KMS, versioned, BPA</text>
+    <rect x="725" y="126" width="105" height="40" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="150" text-anchor="middle" font-size="10" font-weight="700">KMS keys</text>
+    <rect x="725" y="176" width="105" height="48" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="196" text-anchor="middle" font-size="10" font-weight="700">IAM + OIDC</text><text x="777" y="210" text-anchor="middle" font-size="8">roles (IRSA)</text>
+    <rect x="725" y="234" width="105" height="40" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="258" text-anchor="middle" font-size="10" font-weight="700">STS</text>
+    <rect x="725" y="284" width="105" height="48" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="304" text-anchor="middle" font-size="10" font-weight="700">Secrets Mgr</text><text x="777" y="318" text-anchor="middle" font-size="8">shopfront/prod/db</text>
+    <rect x="725" y="342" width="105" height="48" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="362" text-anchor="middle" font-size="10" font-weight="700">ECR</text><text x="777" y="376" text-anchor="middle" font-size="8">immutable tags, scan</text>
+    <rect x="725" y="400" width="105" height="48" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="420" text-anchor="middle" font-size="10" font-weight="700">CloudWatch</text><text x="777" y="434" text-anchor="middle" font-size="8">EKS logs, flow logs</text>
+    <rect x="725" y="458" width="105" height="40" rx="5" fill="#fff" stroke="#ff9900"/><text x="777" y="482" text-anchor="middle" font-size="10" font-weight="700">CloudTrail</text>
+    <text x="777" y="520" text-anchor="middle" font-size="8" fill="#666">S3 via VPC gateway endpoint</text>
+
+    <!-- CI/CD right -->
+    <rect x="860" y="40" width="235" height="500" rx="8" fill="#f2f6fa" stroke="#667"/>
+    <text x="977" y="57" text-anchor="middle" font-size="11" font-weight="700">CI/CD + IaC (outside the cluster)</text>
+    <rect x="872" y="68" width="211" height="40" rx="5" fill="#fff" stroke="#667"/><text x="977" y="92" text-anchor="middle" font-size="10" font-weight="700">Developer -> Git</text>
+    <rect x="872" y="124" width="211" height="150" rx="5" fill="#fff" stroke="#c23b3b"/>
+    <text x="977" y="141" text-anchor="middle" font-size="10" font-weight="700" fill="#a02828">Jenkins pipeline</text>
+    <text x="882" y="157" font-size="9">1 Test (container)</text><text x="882" y="170" font-size="9">2 Lint (kustomize + kubeconform)</text>
+    <text x="882" y="183" font-size="9">3 Build (tag = git SHA)</text><text x="882" y="196" font-size="9">4 Trivy scan (fail HIGH/CRIT)</text>
+    <text x="882" y="209" font-size="9">5 Push to ECR</text><text x="882" y="222" font-size="9">6 kustomize edit set image</text>
+    <text x="882" y="235" font-size="9">7 kubectl apply -k + rollout status</text><text x="882" y="248" font-size="9">8 Smoke test</text>
+    <text x="882" y="263" font-size="9" fill="#a02828">fail -> kubectl rollout undo</text>
+    <rect x="872" y="290" width="211" height="110" rx="5" fill="#fff" stroke="#7a5cc2"/>
+    <text x="977" y="307" text-anchor="middle" font-size="10" font-weight="700" fill="#5a3fa0">Terraform</text>
+    <text x="882" y="322" font-size="9">S3 remote state + native lock</text><text x="882" y="335" font-size="9">VPC, EKS, OIDC provider</text>
+    <text x="882" y="348" font-size="9">IRSA roles + policies</text><text x="882" y="361" font-size="9">S3/KMS, ECR, Secrets Manager</text>
+    <text x="882" y="374" font-size="9">Helm add-ons (CA, LBC, ESO...)</text><text x="882" y="389" font-size="9">fmt / validate / plan in PR</text>
+    <rect x="872" y="416" width="211" height="108" rx="5" fill="#fff" stroke="#667"/>
+    <text x="977" y="433" text-anchor="middle" font-size="10" font-weight="700">Local lab (laptop)</text>
+    <text x="882" y="449" font-size="9">kind: 1 control + 3 workers</text><text x="882" y="462" font-size="9">labelled as 3 AZs (az-a/b/c)</text>
+    <text x="882" y="475" font-size="9">ingress-nginx, metrics-server</text><text x="882" y="488" font-size="9">s3mock instead of S3, dev Secret</text>
+    <text x="882" y="501" font-size="9">docker compose for quick runs</text><text x="882" y="514" font-size="9">same Kustomize base, local overlay</text>
+
+    <!-- arrows -->
+    <path d="M90,255 H146 V102 H260" fill="none" stroke="#334" stroke-width="1.8" marker-end="url(#a)"/>
+    <text x="96" y="248" font-size="9" fill="#334">HTTP(S)</text>
+    <path d="M270,119 V185" fill="none" stroke="#334" stroke-width="1.8" marker-end="url(#a)"/>
+    <line x1="315" y1="235" x2="345" y2="235" stroke="#334" stroke-width="1.8" marker-end="url(#a)"/>
+    <text x="330" y="228" text-anchor="middle" font-size="8">/api</text>
+    <line x1="510" y1="235" x2="540" y2="235" stroke="#334" stroke-width="1.8" marker-end="url(#a)"/>
+    <text x="525" y="228" text-anchor="middle" font-size="8">5432</text>
+    <path d="M427,285 V291 H700 V92 H725" fill="none" stroke="#d9822b" stroke-width="1.8" marker-end="url(#o)"/>
+    <text x="697" y="200" font-size="8" fill="#a35a10" transform="rotate(-90 697 200)">PutObject (IRSA creds)</text>
+    <path d="M450,285 V297 H710 V254 H725" fill="none" stroke="#d9822b" stroke-width="1.4" stroke-dasharray="4 3" marker-end="url(#o)"/>
+    <text x="707" y="330" font-size="8" fill="#a35a10" text-anchor="end">AssumeRoleWithWebIdentity -&gt; STS</text>
+  </svg>
+  <div class="sub" style="margin-top:2px">Legend: black = user traffic, orange solid = S3 write, orange dashed = STS token exchange.</div>
+  <div class="cols">
+    <div class="box"><b>Tier 1 - Web:</b> nginx-unprivileged serves the UI and proxies <code>/api/*</code> to Service <code>backend</code>.</div>
+    <div class="box"><b>Tier 2 - API:</b> Node/Express; Postgres via pool, S3 receipts via AWS SDK (credentials from IRSA), Prometheus <code>/metrics</code>.</div>
+    <div class="box"><b>Tier 3 - Data:</b> PostgreSQL StatefulSet + EBS gp3 PVC. (Production: RDS/Aurora Multi-AZ.)</div>
+  </div>
+</div>
+
+<!-- ============================ PAGE 2 : REQUEST FLOW + IRSA ============================ -->
+<div class="page">
+  <h2>2. Life of one request - "Buy" button (POST /api/orders)</h2>
+  <svg viewBox="0 0 1100 270" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="b" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#334"/></marker></defs>
+    <g font-size="10" text-anchor="middle">
+      <rect x="5" y="20" width="95" height="50" rx="6" fill="#eef2f6" stroke="#667"/><text x="52" y="42" font-weight="700">Browser</text><text x="52" y="56">click Buy</text>
+      <rect x="130" y="20" width="110" height="50" rx="6" fill="#eaf7ee" stroke="#2e8b57"/><text x="185" y="42" font-weight="700">ALB / ingress</text><text x="185" y="56">routes / to frontend</text>
+      <rect x="270" y="20" width="110" height="50" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="325" y="42" font-weight="700">frontend pod</text><text x="325" y="56">nginx proxy_pass</text>
+      <rect x="410" y="20" width="110" height="50" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="465" y="42" font-weight="700">Service backend</text><text x="465" y="56">DNS + kube-proxy</text>
+      <rect x="550" y="20" width="110" height="50" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="605" y="42" font-weight="700">backend pod</text><text x="605" y="56">validate + logic</text>
+      <rect x="690" y="20" width="110" height="50" rx="6" fill="#e8e0f7" stroke="#7a5cc2"/><text x="745" y="42" font-weight="700">postgres-0</text><text x="745" y="56">INSERT order</text>
+      <rect x="830" y="20" width="110" height="50" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="885" y="42" font-weight="700">STS</text><text x="885" y="56">temp creds</text>
+      <rect x="970" y="20" width="120" height="50" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="1030" y="42" font-weight="700">S3 + KMS</text><text x="1030" y="56">receipts/..json</text>
+    </g>
+    <g stroke="#334" stroke-width="1.6" marker-end="url(#b)">
+      <line x1="100" y1="45" x2="130" y2="45"/><line x1="240" y1="45" x2="270" y2="45"/><line x1="380" y1="45" x2="410" y2="45"/>
+      <line x1="520" y1="45" x2="550" y2="45"/><line x1="660" y1="45" x2="690" y2="45"/>
+      <path d="M605,70 C 605,110 885,110 885,70"/><path d="M885,70 C 885,130 1030,130 1030,70" stroke-dasharray="4 3"/>
+    </g>
+    <g font-size="9" fill="#1b2430">
+      <text x="30" y="110"><tspan font-weight="700">1</tspan> Browser sends POST /api/orders</text>
+      <text x="30" y="125"><tspan font-weight="700">2</tspan> Ingress sends to a READY frontend pod (NetworkPolicy: only ingress may enter)</text>
+      <text x="30" y="140"><tspan font-weight="700">3</tspan> nginx proxies to http://backend:3000 (CoreDNS -> ClusterIP -> kube-proxy picks a ready pod)</text>
+      <text x="30" y="155"><tspan font-weight="700">4</tspan> Backend validates product/qty (400 if invalid), INSERTs into Postgres (NetworkPolicy backend -> 5432)</text>
+      <text x="30" y="170"><tspan font-weight="700">5</tspan> SDK reads AWS_WEB_IDENTITY_TOKEN_FILE, calls STS AssumeRoleWithWebIdentity, gets 1h temporary credentials</text>
+      <text x="30" y="185"><tspan font-weight="700">6</tspan> PutObject receipts/&lt;date&gt;/order-&lt;id&gt;.json with SSE-KMS via the S3 gateway VPC endpoint</text>
+      <text x="30" y="200"><tspan font-weight="700">7</tspan> UPDATE orders SET receipt_key; respond 201 JSON; frontend reloads the order table</text>
+      <text x="30" y="222" fill="#a02828" font-weight="700">Failure modes:</text>
+      <text x="110" y="222">S3 error -> order still saved, receiptKey = null, error logged (graceful degradation).</text>
+      <text x="110" y="237">DB down -> /readyz = 503 -> pods leave Service endpoints (NOT restarted: liveness has no DB dependency).</text>
+      <text x="110" y="252">Pod terminating -> readiness 503 + preStop sleep 5 + SIGTERM drain, so no in-flight request is dropped.</text>
+    </g>
+  </svg>
+
+  <h2>3. IRSA / OIDC - how a pod gets AWS access with no keys</h2>
+  <svg viewBox="0 0 1100 300" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="c" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#d9822b"/></marker></defs>
+    <g font-size="10" text-anchor="middle">
+      <rect x="10" y="20" width="200" height="86" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="110" y="40" font-weight="700">Backend pod</text><text x="110" y="56">SA: backend-sa (annotated role-arn)</text><text x="110" y="70">env AWS_ROLE_ARN</text><text x="110" y="84">AWS_WEB_IDENTITY_TOKEN_FILE</text><text x="110" y="98">projected JWT (aud sts.amazonaws.com)</text>
+      <rect x="260" y="20" width="200" height="86" rx="6" fill="#f7f3ff" stroke="#7a5cc2"/><text x="360" y="40" font-weight="700">EKS control plane</text><text x="360" y="56">OIDC issuer signs the SA token</text><text x="360" y="70">pod-identity webhook injects</text><text x="360" y="84">env + token volume at pod admission</text>
+      <rect x="510" y="20" width="200" height="86" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="610" y="40" font-weight="700">IAM OIDC provider</text><text x="610" y="56">registered for the cluster issuer</text><text x="610" y="70">(enable_irsa = true in Terraform)</text><text x="610" y="84">STS verifies JWT signature here</text>
+      <rect x="760" y="20" width="160" height="86" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="840" y="40" font-weight="700">IAM role</text><text x="840" y="56">backend-irsa</text><text x="840" y="70">trust: sub =</text><text x="840" y="84">system:serviceaccount:</text><text x="840" y="98">shopfront:backend-sa</text>
+      <rect x="950" y="20" width="140" height="86" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="1020" y="40" font-weight="700">Permissions</text><text x="1020" y="56">s3:PutObject/GetObject</text><text x="1020" y="70">on receipts/* only</text><text x="1020" y="84">kms:GenerateDataKey</text><text x="1020" y="98">kms:Decrypt (1 key)</text>
+    </g>
+    <g stroke="#d9822b" stroke-width="1.6" marker-end="url(#c)" fill="none">
+      <line x1="210" y1="63" x2="260" y2="63" stroke-dasharray="3 3"/>
+      <line x1="460" y1="63" x2="510" y2="63" stroke-dasharray="3 3"/>
+      <line x1="710" y1="63" x2="760" y2="63"/>
+      <line x1="920" y1="63" x2="950" y2="63"/>
+    </g>
+    <g font-size="10">
+      <text x="10" y="140" font-weight="700" fill="#b45f00">Sequence at runtime</text>
+      <text x="10" y="157">1. Terraform creates the IAM OIDC provider (cluster issuer URL) and role <tspan font-family="Consolas">backend-irsa</tspan> with the trust policy above.</text>
+      <text x="10" y="172">2. Manifest annotates ServiceAccount <tspan font-family="Consolas">backend-sa</tspan> with <tspan font-family="Consolas">eks.amazonaws.com/role-arn</tspan>.</text>
+      <text x="10" y="187">3. When the pod is created, the webhook injects the env vars and mounts a short-lived projected token signed by the cluster issuer.</text>
+      <text x="10" y="202">4. AWS SDK default credential chain finds the web-identity token and calls <tspan font-weight="700">sts:AssumeRoleWithWebIdentity</tspan> (role ARN + JWT).</text>
+      <text x="10" y="217">5. STS validates the signature through the OIDC provider, checks trust conditions <tspan font-family="Consolas">sub</tspan> and <tspan font-family="Consolas">aud</tspan>, and returns temporary credentials (auto-refreshed).</text>
+      <text x="10" y="232">6. The call to S3/KMS is authorised only by the role's permission policy. CloudTrail records the session against the service account.</text>
+      <text x="10" y="255" font-weight="700" fill="#2e6b45">Why better than the node role: per-pod least privilege, no static keys, rotation is automatic, auditable. IMDSv2 hop-limit 1 stops pods from reaching the node role.</text>
+      <text x="10" y="272" font-weight="700" fill="#2e6b45">Newer alternative: EKS Pod Identity (no per-cluster OIDC provider, easier cross-account). Know both.</text>
+    </g>
+  </svg>
+</div>
+
+<!-- ============================ PAGE 3 : CI/CD + AUTOSCALING + ROLLOUT ============================ -->
+<div class="page">
+  <h2>4. CI/CD pipeline and release flow</h2>
+  <svg viewBox="0 0 1100 150" xmlns="http://www.w3.org/2000/svg">
+    <defs><marker id="d" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#334"/></marker></defs>
+    <g font-size="10" text-anchor="middle">
+      <rect x="5" y="30" width="95" height="52" rx="6" fill="#eef2f6" stroke="#667"/><text x="52" y="52" font-weight="700">git push</text><text x="52" y="66">PR merged</text>
+      <rect x="120" y="30" width="95" height="52" rx="6" fill="#fff" stroke="#c23b3b"/><text x="167" y="52" font-weight="700">Test</text><text x="167" y="66">npm test in container</text>
+      <rect x="235" y="30" width="95" height="52" rx="6" fill="#fff" stroke="#c23b3b"/><text x="282" y="52" font-weight="700">Lint</text><text x="282" y="66">kustomize+kubeconform</text>
+      <rect x="350" y="30" width="95" height="52" rx="6" fill="#fff" stroke="#c23b3b"/><text x="397" y="52" font-weight="700">Build</text><text x="397" y="66">tag = git SHA</text>
+      <rect x="465" y="30" width="95" height="52" rx="6" fill="#fff" stroke="#c23b3b"/><text x="512" y="52" font-weight="700">Trivy scan</text><text x="512" y="66">gate HIGH/CRIT</text>
+      <rect x="580" y="30" width="95" height="52" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="627" y="52" font-weight="700">Push ECR</text><text x="627" y="66">immutable tag</text>
+      <rect x="695" y="30" width="95" height="52" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="742" y="52" font-weight="700">Deploy</text><text x="742" y="66">kubectl apply -k</text>
+      <rect x="810" y="30" width="95" height="52" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="857" y="52" font-weight="700">Verify</text><text x="857" y="66">rollout status+smoke</text>
+      <rect x="925" y="30" width="170" height="52" rx="6" fill="#fdecea" stroke="#c23b3b"/><text x="1010" y="52" font-weight="700">On failure</text><text x="1010" y="66">kubectl rollout undo (auto)</text>
+    </g>
+    <g stroke="#334" stroke-width="1.6" marker-end="url(#d)">
+      <line x1="100" y1="56" x2="120" y2="56"/><line x1="215" y1="56" x2="235" y2="56"/><line x1="330" y1="56" x2="350" y2="56"/><line x1="445" y1="56" x2="465" y2="56"/>
+      <line x1="560" y1="56" x2="580" y2="56"/><line x1="675" y1="56" x2="695" y2="56"/><line x1="790" y1="56" x2="810" y2="56"/><line x1="905" y1="56" x2="925" y2="56"/>
+    </g>
+    <text x="10" y="110" font-size="9.5">Jenkins identity: IRSA role (ECR push + eks:DescribeCluster) -> EKS access entry -> K8s group <tspan font-family="Consolas">shopfront-ci</tspan> -> namespaced Role. No AWS keys stored in Jenkins.</text>
+    <text x="10" y="126" font-size="9.5">Evolution to mention: GitOps (Argo CD) - Jenkins builds and bumps the image tag in Git, Argo reconciles the cluster; add cosign signing + Kyverno verify.</text>
+  </svg>
+
+  <div class="cols">
+    <div>
+      <h2>5. Autoscaling - three layers</h2>
+      <svg viewBox="0 0 540 250" xmlns="http://www.w3.org/2000/svg">
+        <defs><marker id="e" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#334"/></marker></defs>
+        <g font-size="10" text-anchor="middle">
+          <rect x="10" y="10" width="150" height="46" rx="6" fill="#eef2f6" stroke="#667"/><text x="85" y="30" font-weight="700">Traffic / CPU rises</text><text x="85" y="44">usage &gt; 60% of request</text>
+          <rect x="195" y="10" width="150" height="46" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="270" y="30" font-weight="700">metrics-server</text><text x="270" y="44">scraped every ~15 s</text>
+          <rect x="380" y="10" width="150" height="46" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="455" y="30" font-weight="700">HPA (v2)</text><text x="455" y="44">desired = ceil(cur x use/target)</text>
+          <rect x="380" y="90" width="150" height="46" rx="6" fill="#dbeafe" stroke="#3b6fb6"/><text x="455" y="110" font-weight="700">More pods 2 -> 8</text><text x="455" y="124">+100% or +4 per 30 s</text>
+          <rect x="195" y="90" width="150" height="46" rx="6" fill="#fdecea" stroke="#c23b3b"/><text x="270" y="110" font-weight="700">Pods Pending</text><text x="270" y="124">no node capacity</text>
+          <rect x="10" y="90" width="150" height="46" rx="6" fill="#f7f3ff" stroke="#7a5cc2"/><text x="85" y="110" font-weight="700">Cluster Autoscaler</text><text x="85" y="124">adds EC2 via ASG (max 9)</text>
+          <rect x="10" y="170" width="150" height="46" rx="6" fill="#eaf7ee" stroke="#2e8b57"/><text x="85" y="190" font-weight="700">New node Ready</text><text x="85" y="204">Pending pods scheduled</text>
+          <rect x="195" y="170" width="335" height="64" rx="6" fill="#fffdf5" stroke="#d6b656"/><text x="362" y="188" font-weight="700">Scale in (slow on purpose)</text><text x="362" y="203">HPA waits 300 s window, -1 pod / 60 s</text><text x="362" y="217">CA removes under-used nodes (honours PDB)</text>
+        </g>
+        <g stroke="#334" stroke-width="1.5" marker-end="url(#e)">
+          <line x1="160" y1="33" x2="195" y2="33"/><line x1="345" y1="33" x2="380" y2="33"/><line x1="455" y1="56" x2="455" y2="90"/>
+          <line x1="380" y1="113" x2="345" y2="113"/><line x1="195" y1="113" x2="160" y2="113"/><line x1="85" y1="136" x2="85" y2="170"/>
+        </g>
+      </svg>
+      <ul>
+        <li>HPA needs <b>metrics-server</b> and CPU/memory <b>requests</b> (utilization % is relative to the request). <code>&lt;unknown&gt;</code> = one of them is missing.</li>
+        <li><code>replicas</code> is omitted in the Deployment so <code>kubectl apply</code> doesn't reset the HPA's count.</li>
+        <li>Alternatives: <b>Karpenter</b> (faster, right-sized/spot nodes), <b>VPA</b> (right-size requests; don't mix with HPA on same metric), <b>KEDA</b> (queue depth, RPS, cron).</li>
+      </ul>
+    </div>
+    <div>
+      <h2>6. Zero-downtime rolling update</h2>
+      <svg viewBox="0 0 540 250" xmlns="http://www.w3.org/2000/svg">
+        <defs><marker id="f" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8 z" fill="#334"/></marker></defs>
+        <g font-size="10" text-anchor="middle">
+          <rect x="10" y="10" width="520" height="30" rx="5" fill="#eef2f6" stroke="#667"/><text x="270" y="30" font-weight="700">Strategy: maxSurge 1, maxUnavailable 0 (always full capacity)</text>
+          <rect x="10" y="55" width="160" height="40" rx="5" fill="#dbeafe" stroke="#3b6fb6"/><text x="90" y="72" font-weight="700">1. New pod created</text><text x="90" y="86">image :&lt;git-sha&gt;</text>
+          <rect x="190" y="55" width="160" height="40" rx="5" fill="#dbeafe" stroke="#3b6fb6"/><text x="270" y="72" font-weight="700">2. startupProbe</text><text x="270" y="86">/startupz (migration done)</text>
+          <rect x="370" y="55" width="160" height="40" rx="5" fill="#dbeafe" stroke="#3b6fb6"/><text x="450" y="72" font-weight="700">3. readinessProbe</text><text x="450" y="86">/readyz -> in Endpoints</text>
+          <rect x="10" y="115" width="160" height="40" rx="5" fill="#fff8ee" stroke="#ff9900"/><text x="90" y="132" font-weight="700">4. Old pod drains</text><text x="90" y="146">readiness 503 + preStop 5 s</text>
+          <rect x="190" y="115" width="160" height="40" rx="5" fill="#fff8ee" stroke="#ff9900"/><text x="270" y="132" font-weight="700">5. SIGTERM</text><text x="270" y="146">server.close(), exit &lt; 30 s</text>
+          <rect x="370" y="115" width="160" height="40" rx="5" fill="#eaf7ee" stroke="#2e8b57"/><text x="450" y="132" font-weight="700">6. Repeat per pod</text><text x="450" y="146">then ReplicaSet scaled to 0</text>
+          <rect x="10" y="175" width="520" height="62" rx="6" fill="#fdecea" stroke="#c23b3b"/><text x="270" y="194" font-weight="700">If new pods never become Ready</text><text x="270" y="209">rollout stalls, old pods keep serving (maxUnavailable 0)</text><text x="270" y="224">Jenkins fails -> <tspan font-family="Consolas">kubectl rollout undo deploy/backend</tspan> ; revisionHistoryLimit 5</text>
+        </g>
+        <g stroke="#334" stroke-width="1.5" marker-end="url(#f)">
+          <line x1="170" y1="75" x2="190" y2="75"/><line x1="350" y1="75" x2="370" y2="75"/><line x1="450" y1="95" x2="450" y2="105"/><line x1="450" y1="105" x2="90" y2="105"/><line x1="90" y1="105" x2="90" y2="115"/>
+          <line x1="170" y1="135" x2="190" y2="135"/><line x1="350" y1="135" x2="370" y2="135"/>
+        </g>
+      </svg>
+    </div>
+  </div>
+</div>
+
+<!-- ============================ PAGE 4 : SECURITY + PROBES + TERRAFORM ============================ -->
+<div class="page">
+  <h2>7. Defence in depth (outside -> inside)</h2>
+  <svg viewBox="0 0 1100 175" xmlns="http://www.w3.org/2000/svg">
+    <g font-size="10" text-anchor="middle">
+      <rect x="5" y="10" width="130" height="150" rx="6" fill="#eaf7ee" stroke="#2e8b57"/><text x="70" y="30" font-weight="700">1 Edge</text><text x="70" y="50">ALB, 80/443 only</text><text x="70" y="64">add ACM TLS + WAF</text><text x="70" y="78">API endpoint CIDR-</text><text x="70" y="92">restricted</text>
+      <rect x="145" y="10" width="130" height="150" rx="6" fill="#eef5ff" stroke="#3b6fb6"/><text x="210" y="30" font-weight="700">2 Network</text><text x="210" y="50">private subnets</text><text x="210" y="64">security groups</text><text x="210" y="78">default-deny NetPol</text><text x="210" y="92">S3 VPC endpoint</text><text x="210" y="106">VPC flow logs</text>
+      <rect x="285" y="10" width="130" height="150" rx="6" fill="#fff8ee" stroke="#ff9900"/><text x="350" y="30" font-weight="700">3 Identity</text><text x="350" y="50">IAM + OIDC + IRSA</text><text x="350" y="64">per-pod roles</text><text x="350" y="78">no static keys</text><text x="350" y="92">IMDSv2 hop-limit 1</text><text x="350" y="106">access entries</text>
+      <rect x="425" y="10" width="130" height="150" rx="6" fill="#f7f3ff" stroke="#7a5cc2"/><text x="490" y="30" font-weight="700">4 Authorisation</text><text x="490" y="50">RBAC namespaced</text><text x="490" y="64">devs read-only,</text><text x="490" y="78">no secrets / exec</text><text x="490" y="92">CI limited to ns</text><text x="490" y="106">SA token off by default</text>
+      <rect x="565" y="10" width="130" height="150" rx="6" fill="#fdecea" stroke="#c23b3b"/><text x="630" y="30" font-weight="700">5 Workload</text><text x="630" y="50">PSA restricted</text><text x="630" y="64">non-root UID</text><text x="630" y="78">read-only rootfs</text><text x="630" y="92">drop ALL caps</text><text x="630" y="106">seccomp, limits</text>
+      <rect x="705" y="10" width="130" height="150" rx="6" fill="#fffdf5" stroke="#d6b656"/><text x="770" y="30" font-weight="700">6 Data</text><text x="770" y="50">KMS: S3, EBS, etcd</text><text x="770" y="64">TLS-only bucket policy</text><text x="770" y="78">versioning, BPA</text><text x="770" y="92">Secrets Manager + ESO</text><text x="770" y="106">nothing in Git</text>
+      <rect x="845" y="10" width="115" height="150" rx="6" fill="#eef2f6" stroke="#667"/><text x="902" y="30" font-weight="700">7 Supply chain</text><text x="902" y="50">Trivy gate</text><text x="902" y="64">ECR scan + immutable</text><text x="902" y="78">git-SHA tags</text><text x="902" y="92">pinned versions</text><text x="902" y="106">(next: cosign)</text>
+      <rect x="970" y="10" width="125" height="150" rx="6" fill="#f2f6fa" stroke="#667"/><text x="1032" y="30" font-weight="700">8 Audit</text><text x="1032" y="50">EKS control-plane</text><text x="1032" y="64">logs -> CloudWatch</text><text x="1032" y="78">CloudTrail (STS)</text><text x="1032" y="92">alerts on SLO</text>
+    </g>
+  </svg>
+
+  <div class="cols">
+    <div>
+      <h2>8. Probes cheat sheet</h2>
+      <table>
+        <tr><th>Probe</th><th>Endpoint</th><th>Checks</th><th>On failure</th></tr>
+        <tr><td>startup</td><td>/startupz</td><td>DB migration finished (up to 2 min)</td><td>blocks other probes; restart if never passes</td></tr>
+        <tr><td>readiness</td><td>/readyz</td><td><code>SELECT 1</code>; 503 while draining</td><td>removed from Service endpoints, <b>no restart</b></td></tr>
+        <tr><td>liveness</td><td>/healthz</td><td>process/event loop only</td><td>container restart</td></tr>
+      </table>
+      <div class="box warn"><b>Golden rule:</b> liveness must NOT call dependencies. A DB blip would restart every pod and turn a partial outage into a total one.</div>
+      <h3>Resources</h3>
+      <ul>
+        <li><b>Request</b> = scheduling + HPA basis. <b>Limit</b> = cap (CPU throttled, memory OOMKilled = exit 137).</li>
+        <li>Backend: req 100m/128Mi, limit 500m/256Mi. Frontend: 50m/32Mi, 200m/64Mi.</li>
+        <li>QoS: Guaranteed (req=limit), Burstable, BestEffort (evicted first).</li>
+      </ul>
+      <h3>RBAC at a glance</h3>
+      <table>
+        <tr><th>Subject</th><th>Scope</th><th>Can</th></tr>
+        <tr><td>jenkins-deployer / group shopfront-ci</td><td>Role in shopfront</td><td>apply workloads, HPA, PDB, Ingress, NetPol; <b>no Secrets, no RBAC</b></td></tr>
+        <tr><td>group shopfront-developers</td><td>Role app-viewer</td><td>get/list/watch pods, logs, events; <b>no secrets, no exec</b></td></tr>
+        <tr><td>backend-sa</td><td>none</td><td>no K8s API rights; AWS rights via IRSA</td></tr>
+      </table>
+      <code>kubectl auth can-i get secrets --as=system:serviceaccount:shopfront:jenkins-deployer -n shopfront</code> &rarr; <b>no</b>
+    </div>
+    <div>
+      <h2>9. Terraform map</h2>
+      <table>
+        <tr><th>File</th><th>Creates</th></tr>
+        <tr><td>bootstrap/main.tf</td><td>state bucket (versioned, KMS, private)</td></tr>
+        <tr><td>main.tf / variables.tf</td><td>providers, S3 backend with native lock, default_tags</td></tr>
+        <tr><td>vpc.tf</td><td>3 AZ VPC, NAT per AZ, subnet tags for ALB, flow logs, S3 gateway endpoint</td></tr>
+        <tr><td>eks.tf</td><td>EKS, <b>OIDC provider</b>, KMS secrets encryption, audit logs, access entries, vpc-cni NetworkPolicy, EBS CSI, node group (IMDSv2)</td></tr>
+        <tr><td>s3-ecr-secrets.tf</td><td>S3 (BPA, KMS, versioning, lifecycle, TLS-only), ECR (immutable, scan), Secrets Manager</td></tr>
+        <tr><td>irsa.tf</td><td>roles: backend, Jenkins, external-secrets, cluster-autoscaler, LB controller, EBS CSI</td></tr>
+        <tr><td>addons.tf</td><td>Helm: metrics-server, cluster-autoscaler, LB controller, external-secrets; gp3 StorageClass</td></tr>
+      </table>
+      <h3>Workflow</h3>
+<pre>terraform init -backend-config="bucket=&lt;state&gt;"
+terraform fmt -check ; terraform validate
+terraform plan -out tf.plan      # review in PR
+terraform apply tf.plan
+aws eks update-kubeconfig --name shopfront-prod --region ap-south-1</pre>
+      <div class="box ok"><b>Practices to cite:</b> remote state + locking + versioning, pinned provider/module versions, community modules, outputs feed the K8s overlay, state per environment, least-privilege policies with resource ARNs, <code>prevent_destroy</code> on the state bucket.</div>
+      <div class="box warn"><b>Honest caveats:</b> in-cluster Postgres is for the lab (use RDS/Aurora Multi-AZ); Terraform state holds the generated DB password (state bucket is encrypted); AWS stack was validated, not applied.</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============================ PAGE 5 : CHEAT SHEET ============================ -->
+<div class="page dense">
+  <h1 style="font-size:18px">Interview Cheat Sheet</h1>
+  <div class="cols">
+    <div>
+      <h2>30-second pitch</h2>
+      <div class="box">I built a 3-tier app (nginx, Node API, PostgreSQL) on Kubernetes - locally on kind with 3 simulated AZs, and defined AWS in Terraform: 3-AZ VPC, private-node EKS, S3+KMS, ECR, Secrets Manager. Pods access AWS with <b>IRSA</b> over the cluster <b>OIDC</b> provider - short-lived, least-privilege credentials, no keys. Reliability: probes, zero-downtime rolling updates, PDBs, topology spread, <b>HPA</b> + <b>Cluster Autoscaler</b>. Security: Pod Security restricted, non-root read-only containers, default-deny NetworkPolicies, namespaced RBAC, External Secrets, immutable ECR tags, Trivy gate. Jenkins deploys by git SHA and auto-rolls back. I rehearsed failures and wrote SLO-based alerts.</div>
+      <h2>Key numbers to remember</h2>
+      <table>
+        <tr><td>Backend HPA</td><td>min 2 / max 8, CPU 60%, mem 80%</td></tr>
+        <tr><td>Scale up</td><td>+100% or +4 pods / 30 s (Max policy)</td></tr>
+        <tr><td>Scale down</td><td>300 s window, -1 pod / 60 s</td></tr>
+        <tr><td>Frontend HPA</td><td>2-6, CPU 70%</td></tr>
+        <tr><td>Rolling update</td><td>maxSurge 1, maxUnavailable 0</td></tr>
+        <tr><td>Termination</td><td>preStop 5 s, grace 30 s</td></tr>
+        <tr><td>Startup budget</td><td>3 s x 40 = 2 min</td></tr>
+        <tr><td>Nodes</td><td>3-9 x t3.medium, 3 AZs</td></tr>
+        <tr><td>SLO</td><td>99.5% success, p95 &lt; 500 ms</td></tr>
+        <tr><td>Quota</td><td>4 CPU / 6 Gi requests, 40 pods</td></tr>
+      </table>
+      <h2>Troubleshooting flow</h2>
+<pre>kubectl get pods -o wide
+kubectl describe pod X        # Events, exit code
+kubectl logs X --previous
+kubectl top pods ; kubectl get hpa
+kubectl rollout history deploy/backend
+kubectl rollout undo deploy/backend
+kubectl get events --sort-by=.lastTimestamp</pre>
+      <table>
+        <tr><th>Symptom</th><th>Likely cause / action</th></tr>
+        <tr><td>CrashLoopBackOff</td><td><code>logs --previous</code>; exit 137 = OOM, raise memory limit; bad config/secret; failing probe</td></tr>
+        <tr><td>Pending</td><td>insufficient CPU/mem (CA / ASG max / quota), taints, PVC AZ mismatch, PSA rejection</td></tr>
+        <tr><td>ImagePullBackOff</td><td>wrong tag, ECR auth/IAM, immutable tag not pushed, no egress</td></tr>
+        <tr><td>HPA &lt;unknown&gt;</td><td>metrics-server down or no CPU requests</td></tr>
+        <tr><td>Running but not Ready</td><td>readiness failing: DB unreachable, NetworkPolicy, wrong port/path</td></tr>
+        <tr><td>S3 AccessDenied / WebIdentityErr</td><td>SA annotation typo, trust <code>sub</code> ns/name mismatch, wrong <code>aud</code>, pod created before annotation, STS egress blocked, KMS permission missing</td></tr>
+        <tr><td>503 at the ALB</td><td>no ready targets, SG/health-check path, NetworkPolicy blocks VPC CIDR</td></tr>
+      </table>
+    </div>
+    <div>
+      <h2>Likely questions - short answers</h2>
+      <table>
+        <tr><td><b>IRSA vs node role?</b></td><td>Node role is shared by all pods; IRSA gives per-ServiceAccount least privilege via OIDC web identity, no keys, auditable.</td></tr>
+        <tr><td><b>What is OIDC here?</b></td><td>EKS is an OIDC issuer; IAM trusts it as an identity provider; STS exchanges the pod's signed JWT for temp credentials.</td></tr>
+        <tr><td><b>Requests vs limits?</b></td><td>Request schedules + drives HPA; limit caps (CPU throttle, memory OOMKill).</td></tr>
+        <tr><td><b>HPA vs CA?</b></td><td>HPA scales pods on metrics; CA adds/removes nodes when pods are Pending/idle. They chain.</td></tr>
+        <tr><td><b>HPA vs VPA vs KEDA?</b></td><td>HPA = replicas; VPA = right-size requests; KEDA = event/queue/cron-based scaling.</td></tr>
+        <tr><td><b>Liveness vs readiness?</b></td><td>Liveness restarts; readiness gates traffic. Liveness must be dependency-free.</td></tr>
+        <tr><td><b>Why startup probe?</b></td><td>Slow init (migrations) without loosening liveness.</td></tr>
+        <tr><td><b>Zero-downtime deploy?</b></td><td>readiness, maxUnavailable 0, preStop sleep, SIGTERM drain, PDB, 2+ replicas.</td></tr>
+        <tr><td><b>PDB purpose?</b></td><td>Limits voluntary evictions (drains, CA) so min pods stay up. Doesn't help with crashes.</td></tr>
+        <tr><td><b>Secrets handling?</b></td><td>Secrets Manager -> External Secrets (IRSA) -> K8s Secret; etcd KMS encryption; never in Git/CI vars; rotate then reload pods.</td></tr>
+        <tr><td><b>NetworkPolicy basics?</b></td><td>Additive allow-lists; start with default-deny; needs a CNI that enforces (VPC CNI NP enabled). Remember DNS egress.</td></tr>
+        <tr><td><b>Why StatefulSet?</b></td><td>Stable identity + per-pod PVC; but prefer RDS in production.</td></tr>
+        <tr><td><b>Service types / Ingress?</b></td><td>ClusterIP, NodePort, LoadBalancer; Ingress = L7 routing. ALB IP mode targets pod IPs directly.</td></tr>
+        <tr><td><b>Rolling / blue-green / canary?</b></td><td>Rolling used; canary via Argo Rollouts or ALB weighted target groups.</td></tr>
+        <tr><td><b>Authn vs authz on EKS?</b></td><td>IAM authenticates (access entries / aws-auth map role -> group); RBAC authorises.</td></tr>
+        <tr><td><b>Node upgrade, no downtime?</b></td><td>Managed node group rolling update respects PDBs; surge nodes first.</td></tr>
+        <tr><td><b>Cost controls?</b></td><td>Right-size requests, CA scale-down, spot/Karpenter, gp3, S3 lifecycle, ECR lifecycle, quotas, single NAT in dev.</td></tr>
+      </table>
+      <h2>What I'd improve for production</h2>
+      <ul>
+        <li>RDS/Aurora Multi-AZ, backups + PITR; Velero/EBS snapshots</li>
+        <li>ACM HTTPS + WAF on ALB; private-only API behind VPN</li>
+        <li>Karpenter + spot; Argo CD GitOps; cosign + Kyverno</li>
+        <li>EKS Pod Identity; multi-region DR with RPO/RTO targets</li>
+        <li>Full observability stack (Prometheus/Grafana, tracing), budgets, chaos tests</li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<!-- ============================ PAGE 6 : COMMAND CHEATSHEET + DRILLS ============================ -->
+<div class="page dense">
+  <h2>Command cheat sheet and failure drills</h2>
+  <div class="cols">
+    <div>
+      <h3>Run locally</h3>
+<pre>docker compose up --build               # UI :8081, API :3000
+.\scripts\local-up.ps1                  # kind + ingress + metrics + app
+http://shop.localtest.me:8080
+.\scripts\load-test.ps1 -Seconds 150    # drive HPA
+.\scripts\local-down.ps1</pre>
+      <h3>Inspect</h3>
+<pre>kubectl -n shopfront get pods,svc,hpa,pdb,netpol,ingress
+kubectl -n shopfront get endpoints backend
+kubectl -n shopfront top pods
+kubectl -n shopfront describe hpa backend
+kubectl kustomize k8s/overlays/local | less
+kubectl -n shopfront exec deploy/backend -- env | findstr AWS_
+curl http://shop.localtest.me:8080/api/whoami</pre>
+      <h3>Deploy / roll back</h3>
+<pre>kubectl apply -k k8s/overlays/local
+kubectl -n shopfront rollout status deploy/backend
+kubectl -n shopfront rollout history deploy/backend
+kubectl -n shopfront rollout undo deploy/backend
+kubectl -n shopfront set image deploy/backend backend=IMG:TAG</pre>
+      <h3>Security checks</h3>
+<pre>kubectl auth can-i --list --as=system:serviceaccount:shopfront:jenkins-deployer -n shopfront
+kubectl -n shopfront get ns shopfront --show-labels   # PSA labels
+kubectl -n shopfront get sa backend-sa -o yaml        # role-arn annotation
+aws sts get-caller-identity   # run in pod: shows assumed role</pre>
+    </div>
+    <div>
+      <h3>Failure drills (rehearse, then narrate)</h3>
+      <table>
+        <tr><th>Drill</th><th>Command</th><th>What you should see / say</th></tr>
+        <tr><td>Kill a pod</td><td><code>kubectl -n shopfront delete pod -l app=backend --wait=false</code></td><td>No user impact: 2+ replicas, ReplicaSet recreates, readiness gates traffic</td></tr>
+        <tr><td>DB outage</td><td><code>kubectl -n shopfront scale sts/postgres --replicas=0</code></td><td>backend pods NotReady, not restarted; scale back up -> auto-recovery</td></tr>
+        <tr><td>Bad release</td><td><code>kubectl -n shopfront set image deploy/backend backend=shopfront-backend:nope</code></td><td>rollout stalls, old pods serve; <code>rollout undo</code></td></tr>
+        <tr><td>Node drain</td><td><code>kubectl drain &lt;node&gt; --ignore-daemonsets --delete-emptydir-data</code></td><td>PDB keeps &ge;1 pod, pods move to other zones</td></tr>
+        <tr><td>Net policy</td><td><code>kubectl -n shopfront run t --rm -it --image=busybox --restart=Never -- wget -qO- -T3 backend:3000/healthz</code></td><td>Blocked: only frontend may reach backend</td></tr>
+        <tr><td>RBAC</td><td><code>kubectl auth can-i get secrets --as=system:serviceaccount:shopfront:jenkins-deployer -n shopfront</code></td><td>no</td></tr>
+        <tr><td>Load spike</td><td><code>.\scripts\load-test.ps1</code> + <code>kubectl get hpa -w</code></td><td>2 -> up to 8 pods; scale-down after 5 min</td></tr>
+      </table>
+      <h3>Runbook - high error rate</h3>
+      <ol style="margin:2px 0 6px 16px;padding:0">
+        <li>Recent deploy? <code>rollout history</code> -> <code>rollout undo</code> (mitigate first).</li>
+        <li>Backend logs: DB errors? S3 AccessDenied? <code>kubectl logs -l app=backend --tail=100</code></li>
+        <li>DB: <code>get sts postgres</code>, <code>exec postgres-0 -- pg_isready</code>, PVC free space.</li>
+        <li>Saturation: <code>top pods</code>, HPA at max? raise ceiling / check nodes (CA, ASG, quotas).</li>
+        <li>Dependencies: S3, Secrets Manager status; IAM/KMS changes in CloudTrail.</li>
+        <li>After mitigation: root cause + blameless post-mortem, add alert/test.</li>
+      </ol>
+      <h3>Alerts (monitoring/alerts.yaml)</h3>
+      <ul>
+        <li><b>Page:</b> error rate &gt; 2% for 5 m; p95 &gt; 500 ms for 10 m; crash looping.</li>
+        <li><b>Ticket:</b> HPA at max 15 m; Pending pods 10 m; PVC &lt; 15% free.</li>
+        <li>Alert on symptoms users feel; ticket on capacity causes.</li>
+      </ul>
+      <h3>Project map</h3>
+<pre>app/backend, app/frontend   code + Dockerfiles
+k8s/base                    namespace, quota, config, RBAC, pg, backend,
+                            frontend, netpol, ingress
+k8s/overlays/local|eks      kind (s3mock) vs EKS (IRSA, ALB, ESO)
+terraform/                  VPC, EKS, IRSA, S3, ECR, add-ons (+bootstrap)
+jenkins/                    Jenkinsfile + local Jenkins
+monitoring/alerts.yaml      Prometheus rules
+docs/                       walkthrough + interview guide + this PDF</pre>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>
